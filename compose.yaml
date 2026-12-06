@@ -1,0 +1,67 @@
+﻿services:
+  api:
+    image: xfrorezent/dact_server:1.0.3
+    restart: unless-stopped
+    ports:
+      - 8080:8080
+    environment:
+      LOG_DIR: /app/logs
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: "Server=db-primary,1433;Database=EventManagementDb;User Id=sa;Password=${PRIMARY_SA_PASSWORD};Encrypt=True;TrustServerCertificate=True;"
+      ConnectionStrings__PrimaryConnection: "Server=db-primary,1433;Database=EventManagementDb;User Id=sa;Password=${PRIMARY_SA_PASSWORD};Encrypt=True;TrustServerCertificate=True;Connect Timeout=3;"
+      ConnectionStrings__ReplicaConnection: "Server=db-replica,1433;Database=EventManagementDb;User Id=sa;Password=${REPLICA_SA_PASSWORD};Encrypt=True;TrustServerCertificate=True;Connect Timeout=3;"
+    depends_on:
+      db-primary:
+        condition: service_healthy
+      db-replica:
+        condition: service_healthy
+    networks:
+      - app-net
+    volumes:
+      - api-logs:/app/logs
+  
+  db-primary:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${PRIMARY_SA_PASSWORD}
+    ports:
+      - "1433:1433"        # нужно только для доступа с хоста (SSMS, Azure Data Studio)
+    volumes:
+      - primary-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - app-net
+    
+  db-replica:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${REPLICA_SA_PASSWORD}
+    ports:
+      - "1434:1433"        # снаружи 1434, внутри сети всё равно 1433
+    volumes:
+      - replica-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - app-net
+
+networks:
+  app-net:
+
+volumes:
+  api-logs:
+  primary-data:
+  replica-data:

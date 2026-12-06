@@ -1,27 +1,79 @@
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Hosting;
-using Microsoft.AspNetCore.OpenApi;
-using Server.Application.DTO;
 using Server.Application.Handlers;
+using Server.Application.Repositories;
 using Server.Application.Services.EventPublisher;
 using Server.Application.Services.EventPublisher.Imp;
 using Server.Domain.Events;
 using Server.Infrastructure;
+using Server.Infrastructure.Persistence;
+using Server.Infrastructure.Repositories;
+using Server.Infrastructure.WebSockets.Extentions;
+using Microsoft.EntityFrameworkCore;
+using Server.Application.Cluster;
+using Server.Infrastructure.Pub_syb.Publisher;
+using Server.Infrastructure.Pub_syb.Publisher.interfaces;
+using Server.Infrastructure.Pub_syb.Subscribers;
+using Server.Infrastructure.Pub_syb;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddSingleton<IEventBus, InMemoryEventBus>();
-builder.Services.AddSingleton<EventManagementService>();
+builder.Services.AddSingleton<DatabaseConnectionProvider>();
+
+builder.Services.AddDbContext<AppDbContext>((services, options) =>
+{
+    var provider =
+        services.GetRequiredService<DatabaseConnectionProvider>();
+
+    options.UseSqlServer(provider.GetActiveConnectionString());
+});
+
+builder.Services.AddHostedService<ReplicationWorker>();
+
+builder.Services.AddScoped<IEventRepository, EventRepository>();
+builder.Services.AddScoped<IRegistrationRepository, RegistrationRepository>();
+builder.Services.AddScoped<ITicketRepository, TicketRepository>();
+
+builder.Services.AddSingleton<Server.Infrastructure.Pub_syb.IEventBus, Server.Infrastructure.Pub_syb.InMemoryEventBus>();
+builder.Services.AddSingleton<IEventPublisher, EventPublisher>();
+
+builder.Services.AddSingleton<LoggerSubscriber>();
+builder.Services.AddSingleton<StockServiceSubscriber>();
+builder.Services.AddSingleton<NotificationSubscriber>();
+
+builder.Services.AddScoped<EventManagementService>();
+builder.Services.AddSingleton<Server.Application.Services.EventPublisher.IEventBus, Server.Application.Services.EventPublisher.Imp.InMemoryEventBus>();
 
 builder.Services.AddScoped<IEventHandler<EventCreatedEvent>, LogEventCreatedHandler>();
-builder.Services.AddScoped<IEventHandler<ParticipantRegisteredEvent>, SendEmailOnParticipantRegisteredHandler>();
+builder.Services.AddScoped<IEventHandler<ParticipantRegisteredEvent>, SendEmailOnParticipantRegisteredHandler>(); 
 builder.Services.AddScoped<IEventHandler<TicketIssuedEvent>, GenerateQrCodeOnTicketIssuedHandler>();
 builder.Services.AddScoped<IEventHandler<RegistrationCancelledEvent>, LogRegistrationCancelledHandler>();
 
+builder.Services.AddWebSocketInfrastructure();
 builder.Services.AddOpenApi();
 
+var logPath = Path.Combine(
+    Environment.GetEnvironmentVariable("LOG_DIR") ?? AppContext.BaseDirectory,
+    "cluster.log");
+
+builder.Services.AddSingleton(new ClusterLogger(logPath, writeToConsole: true));
+builder.Services.AddSingleton(new ClusterOptions());
+builder.Services.AddSingleton<ClusterManager>();
+builder.Services.AddSingleton<IConsensusGate>(sp => sp.GetRequiredService<ClusterManager>());
+builder.Services.AddSingleton<ClusterCommands>();
+
 var app = builder.Build();
+
+await InitializeDatabasesAsync(app);
+
+var eventBus = app.Services.GetRequiredService<Server.Infrastructure.Pub_syb.IEventBus>();
+var loggerSub = app.Services.GetRequiredService<LoggerSubscriber>();
+var stockSub = app.Services.GetRequiredService<StockServiceSubscriber>();
+var notifSub = app.Services.GetRequiredService<NotificationSubscriber>();
+
+
+eventBus.Subscribe("EventCreated", async e => await loggerSub.HandleAsync(e));
+eventBus.Subscribe("PartisapentRegisted", async e => await loggerSub.HandleAsync(e));
+eventBus.Subscribe("RegistrationCancelled", async e => await notifSub.HandleAsync(e));
+eventBus.Subscribe("IssueTicket", async e => await stockSub.HandleAsync(e));
 
 if (app.Environment.IsDevelopment())
 {
@@ -29,30 +81,46 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseMiddleware<ExceptionHandlingMiddleware>();
+app.UseWebSockets();
 
-app.MapPost("/api/events", async ([FromBody] CreateEventCommand cmd, EventManagementService service) =>
-{
-    var id = await service.CreateEventAsync(cmd);
-    return Results.Created($"/api/events/{id}", new { EventId = id });
-});
+app.MapWebSocketServer("/ws");
 
-app.MapPost("/api/registrations", async ([FromBody] RegisterParticipantCommand cmd, EventManagementService service) =>
-{
-    var id = await service.RegisterParticipantAsync(cmd);
-    return Results.Ok(new { RegistrationId = id });
-});
-
-app.MapPost("/api/registrations/{id:guid}/cancel", async (Guid id, EventManagementService service) =>
-{
-    await service.CancelRegistrationAsync(new CancelRegistrationCommand(id));
-    return Results.NoContent();
-});
-
-app.MapPost("/api/tickets/issue", async ([FromBody] IssueTicketCommand cmd, EventManagementService service) =>
-{
-    var id = await service.IssueTicketAsync(cmd);
-    return Results.Ok(new { TicketId = id });
-});
+await app.Services.GetRequiredService<ClusterManager>()
+    .StartAsync(ct: app.Lifetime.ApplicationStopping);
 
 app.Run();
 
+
+static async Task InitializeDatabasesAsync(WebApplication app)
+{
+    var config = app.Services.GetRequiredService<IConfiguration>();
+    var provider = app.Services.GetRequiredService<DatabaseConnectionProvider>();
+    var logger = app.Services.GetRequiredService<ILogger<Program>>();
+
+    foreach (var name in new[] { "PrimaryConnection", "ReplicaConnection" })
+    {
+        var connectionString = config.GetConnectionString(name)
+                               ?? throw new InvalidOperationException($"Не найдена строка {name}.");
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer(connectionString)
+            .Options;
+
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await using var db = new AppDbContext(options, provider);
+                await db.Database.EnsureCreatedAsync();
+                logger.LogInformation("Схема {Name} готова", name);
+                break;
+            }
+            catch (Exception ex) when (attempt < 10)
+            {
+                logger.LogWarning("{Name}: попытка {Attempt} не удалась ({Msg}), повтор через 3 с",
+                    name, attempt, ex.Message);
+                await Task.Delay(TimeSpan.FromSeconds(3));
+            }
+        }
+    }
+}

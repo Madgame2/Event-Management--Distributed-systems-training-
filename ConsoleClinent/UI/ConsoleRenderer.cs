@@ -21,6 +21,8 @@ public static class ConsoleRenderer
         
         Console.WriteLine("  │ [1]  Создать новое мероприятие                       │");
         Console.WriteLine("  │ [2]  Зарегистрировать участника                      │");
+        Console.WriteLine("  │ [3]  Отменить регистрацию                            │");
+        Console.WriteLine("  │ [4]  Выписать билет                                  │");
         Console.WriteLine("  │ [0]  Выйти из приложения                            │");
         
         Console.ForegroundColor = ConsoleColor.DarkGray;

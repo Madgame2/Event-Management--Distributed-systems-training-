@@ -1,0 +1,33 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: riot-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: riot-server
+  template:
+    metadata:
+      labels:
+        app: riot-server
+    spec:
+      containers:
+        - name: server
+          image: xfrorezent/dact_server:1.0.3
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: "Production"
+            - name: LOG_DIR
+              value: "/app/logs"
+            - name: ConnectionStrings__DefaultConnection
+              value: "Server=host.docker.internal,1433;Database=EventManagementDb;User Id=sa;Password=EvMgmt_Sql2026_Strong!;Encrypt=True;TrustServerCertificate=True;"
+            - name: ConnectionStrings__PrimaryConnection
+              value: "Server=host.docker.internal,1433;Database=EventManagementDb;User Id=sa;Password=EvMgmt_Sql2026_Strong!;Encrypt=True;TrustServerCertificate=True;Connect Timeout=3;"
+            - name: ConnectionStrings__ReplicaConnection
+              value: "Server=host.docker.internal,1434;Database=EventManagementDb;User Id=sa;Password=MSSQL_PASSWORD_2014;Encrypt=True;TrustServerCertificate=True;Connect Timeout=3;"
+
+  

@@ -20,10 +20,32 @@ public class EventApiClient : IEventApiClient
 
     public async Task<string> RegisterParticipantAsync(RegisterParticipantCommand command)
     {
-        var response = await _httpClient.PostAsJsonAsync("api/events/register", command);
+        var response = await _httpClient.PostAsJsonAsync("api/registrations", command);
         return await ProcessResponseAsync(response);
     }
-    
+
+    public async Task<string> CancelRegistrationAsync(Guid registrationId)
+    {
+        var response = await _httpClient.PostAsync($"api/registrations/{registrationId}/cancel", null);
+        return await ProcessResponseAsync(response);
+    }
+
+    public async Task<string> IssueTicketAsync(IssueTicketCommand command)
+    {
+        var response = await _httpClient.PostAsJsonAsync("api/tickets/issue", command);
+        return await ProcessResponseAsync(response);
+    }
+
+    public Task<string> ClusterCommandAsync(string command)
+    {
+        throw new NotImplementedException(); 
+    }
+
+    public Task<string> SendCustomRequestAsync(string action, object payload)
+    {
+        throw new NotImplementedException();
+    }
+
     private static async Task<string> ProcessResponseAsync(HttpResponseMessage response)
     {
         var content = await response.Content.ReadAsStringAsync();

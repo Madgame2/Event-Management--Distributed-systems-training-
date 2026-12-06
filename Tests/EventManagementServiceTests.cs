@@ -1,9 +1,13 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Moq;
+using Server.Application.Cluster;
 using Server.Application.DTO;
+using Server.Application.Repositories;
 using Server.Application.Services.EventPublisher;
 using Server.Domain.Events;
 using Server.Domain.Exceptions;
+using Server.Infrastructure.Pub_syb.Publisher.interfaces;
 using Xunit;
 
 namespace Tests;
@@ -11,12 +15,44 @@ namespace Tests;
 public class EventManagementServiceTests
 {
     private readonly Mock<IEventBus> _eventBusMock;
+    private readonly Mock<ILogger<EventManagementService>>  _eventLoggerMock;
+    private readonly Mock<IRegistrationRepository> _registrationRepositoryMock;
+    private readonly Mock<IEventRepository> _eventRepositoryMock;
+    private readonly Mock<ITicketRepository> _ticketRepositoryMock;
+    private readonly Mock<IEventPublisher> _eventPublisherMock;
+    private readonly Mock<IConsensusGate>  _consensusGateMock;
     private readonly EventManagementService _service;
     
     public EventManagementServiceTests()
     {
         _eventBusMock = new Mock<IEventBus>();
-        _service = new EventManagementService(_eventBusMock.Object);
+        _eventRepositoryMock  = new Mock<IEventRepository>();
+        _eventLoggerMock  = new Mock<ILogger<EventManagementService>>();
+        _registrationRepositoryMock = new Mock<IRegistrationRepository>();
+        _ticketRepositoryMock = new Mock<ITicketRepository>();
+        _eventPublisherMock =  new Mock<IEventPublisher>();
+        _consensusGateMock = new Mock<IConsensusGate>();
+        
+        _consensusGateMock
+            .Setup(x => x.ProposeAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProposalResult(
+                Achieved: true,
+                Version: 1,
+                LeaderId: 1,
+                YesVotes: 3,
+                NoVotes: 0,
+                NoResponse: 0,
+                Majority: 2,
+                TotalNodes: 3,
+                Reason: string.Empty));
+        
+        _service = new EventManagementService(_eventRepositoryMock.Object,
+            _registrationRepositoryMock.Object,
+            _ticketRepositoryMock.Object,
+            _eventBusMock.Object,
+            _eventPublisherMock.Object,
+            _eventLoggerMock.Object,
+            _consensusGateMock.Object);
     }
     
     [Fact]
