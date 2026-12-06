@@ -1,6 +1,11 @@
 pipeline {
     agent any
 
+    environment {
+        NUGET_PACKAGES = '/var/jenkins_home/.nuget/packages'
+        NUGET_HTTP_TIMEOUT = '300'
+    }
+
     stages {
         stage('Checkout') {
             steps {
@@ -11,10 +16,12 @@ pipeline {
         
         stage('Restore') {
             steps {
-                sh 'dotnet restore Server/Server.csproj'
-                sh 'dotnet restore Tests/Tests.csproj'
+                retry(3) {
+                    sh 'dotnet restore Server/Server.csproj'
+                    sh 'dotnet restore Tests/Tests.csproj'
                 }
             }
+        }
             
         stage('Build') {
             steps {
