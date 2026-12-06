@@ -4,6 +4,7 @@ pipeline {
     environment {
         NUGET_PACKAGES = '/var/jenkins_home/.nuget/packages'
         NUGET_HTTP_TIMEOUT = '300'
+        KUBECONFIG = '/var/jenkins_home/.kube/config'
     }
 
     stages {
@@ -27,7 +28,7 @@ pipeline {
             steps {
                 sh 'dotnet build Server/Server.csproj --configuration Release --no-restore'
             }
-       }
+        }
        
        stage('Test') {
            steps {
@@ -39,5 +40,22 @@ pipeline {
                }
            }
        }
+       
+        stage('Package') {
+            steps {
+                retry(3) {
+                    sh 'docker build -t riot-server:${BUILD_NUMBER} -f Server/Dockerfile Server'
+                }
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                sh 'kubectl set image deployment/riot-server server=riot-server:${BUILD_NUMBER}'
+                sh 'kubectl rollout status deployment/riot-server --timeout=180s'
+                sh 'kubectl get deployments'
+                sh 'kubectl get pods'
+            }
+        }
     }
 }
