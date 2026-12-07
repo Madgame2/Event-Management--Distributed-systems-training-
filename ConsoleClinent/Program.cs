@@ -1,11 +1,11 @@
 ﻿using Client.UI;
 using ConsoleClinet.Services;
 
-var wsUri = new Uri("ws://localhost:8081/ws");
+var wsUri = new Uri("ws://localhost:8080/ws");
 
 await using var apiClient = new EventWebSocketClient(wsUri);
 
-
+ 
 var timeService = new TimeSyncService(); 
 timeService.SimulatedClockSkew = TimeSpan.FromMinutes(5);
 
